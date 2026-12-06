@@ -28,8 +28,10 @@ npm run tauri build
 ## Лицензия
 MIT — свободно для личного и коммерческого использования.
 
-## Политика приватности (Privacy Policy)
+## Privacy Policy
 «Созвон» не собирает телеметрию, не использует трекеры и не отправляет аудиозаписи или расшифровки на внешние серверы. Сетевые запросы выполняются только по явному действию пользователя: скачивание официального `whisper.cpp` с GitHub, скачивание моделей Whisper с HuggingFace или отправка текста в LLM по собственному API-ключу пользователя.
+
+Sozvon does not collect any telemetry, analytics, or user data. All audio recordings and transcripts stay 100% local on the user's machine. Network requests occur only on explicit user action (downloading `whisper.cpp` / Whisper models, or sending text to a user-configured LLM API).
 
 ## Code Signing Policy
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
