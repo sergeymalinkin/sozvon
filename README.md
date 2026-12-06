@@ -27,3 +27,14 @@ npm run tauri build
 
 ## Лицензия
 MIT — свободно для личного и коммерческого использования.
+
+## Политика приватности (Privacy Policy)
+«Созвон» не собирает телеметрию, не использует трекеры и не отправляет аудиозаписи или расшифровки на внешние серверы. Сетевые запросы выполняются только по явному действию пользователя: скачивание официального `whisper.cpp` с GitHub, скачивание моделей Whisper с HuggingFace или отправка текста в LLM по собственному API-ключу пользователя.
+
+## Code Signing Policy
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers & Reviewers:** Sergey Malinkin (`@sergeymalinkin`)
+- **Approvers:** Sergey Malinkin (`@sergeymalinkin`)
+- **Build & Release:** All official releases are built automatically from tagged commits in this repository via GitHub Actions (`.github/workflows/release.yml`).
+
