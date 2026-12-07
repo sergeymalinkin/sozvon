@@ -6,9 +6,9 @@ mod whisper;
 
 use audio::{AudioDevicesList, AudioRecorder, RecordingStatus};
 use storage::{
-    app_data_dir, create_new_meeting, default_prompts, delete_meeting, format_transcript_text,
-    list_meetings, load_meeting, load_settings, meeting_dir, save_meeting, save_settings,
-    AppSettings, Meeting, PromptTemplate,
+    app_data_dir, create_new_meeting, default_prompts, delete_meeting,
+    format_transcript_with_options, list_meetings, load_meeting, load_settings, meeting_dir,
+    save_meeting, save_settings, AppSettings, Meeting, PromptTemplate,
 };
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -172,11 +172,15 @@ async fn import_audio_file(app: AppHandle) -> Result<Option<Meeting>, String> {
         app_for_dialog
             .dialog()
             .file()
-            .set_title("Выберите аудио или видео запись встречи")
+            .set_title("Выберите аудио или видео запись для расшифровки")
             .add_filter(
                 "Аудио и видео",
-                &["wav", "mp3", "m4a", "mp4", "ogg", "flac", "aac", "webm", "mkv"],
+                &[
+                    "wav", "mp3", "m4a", "mp4", "ogg", "oga", "opus", "flac", "aac", "wma",
+                    "webm", "mkv", "mov", "avi", "amr", "3gp",
+                ],
             )
+            .add_filter("Все файлы", &["*"])
             .blocking_pick_file()
     })
     .await
@@ -281,17 +285,37 @@ fn build_prompt_for_copy(id: String, template_id: String) -> Result<String, Stri
 }
 
 #[tauri::command]
-fn export_meeting_markdown(id: String) -> Result<String, String> {
+fn copy_meeting_text(id: String, include_timestamps: bool) -> Result<String, String> {
     let m = load_meeting(&id).map_err(|e| e.to_string())?;
-    let mut md = format!("# {}\n\n", m.title);
+    let mut out = format!("{}\n\n", m.title);
     if let Some(ref sum) = m.summary_md {
-        md.push_str(sum);
-        md.push_str("\n\n---\n\n");
+        out.push_str(sum);
+        out.push_str("\n\n---\n\n");
     }
-    md.push_str("## Расшифровка\n\n");
-    md.push_str(&format_transcript_text(&m));
-    md.push_str("\n---\n_Записано и расшифровано локально в «Созвон» (https://malinkin.pro)_\n");
-    Ok(md)
+    out.push_str(&format_transcript_with_options(&m, include_timestamps));
+    Ok(out)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Разрешены только HTTP/HTTPS ссылки".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(trimmed).spawn();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -425,7 +449,8 @@ pub fn run() {
             remove_meeting,
             get_prompt_templates,
             build_prompt_for_copy,
-            export_meeting_markdown,
+            copy_meeting_text,
+            open_external_url,
             summarize_meeting,
             ask_meetings,
             get_data_dir,

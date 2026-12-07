@@ -427,19 +427,25 @@ pub fn transcribe_meeting_tracks(
         ));
     }
 
-    let mut all_segments = Vec::new();
-
+    let mut mic_segments = Vec::new();
     let mic_wav = meeting_dir.join("mic.wav");
     if mic_wav.exists() {
-        let mut mic_segs = run_whisper_on_track(&cli, &model, &mic_wav, language, "Я")?;
-        all_segments.append(&mut mic_segs);
+        mic_segments = run_whisper_on_track(&cli, &model, &mic_wav, language, "Я")?;
     }
 
+    let mut sys_segments = Vec::new();
     let sys_wav = meeting_dir.join("sys.wav");
     if sys_wav.exists() {
-        let mut sys_segs = run_whisper_on_track(&cli, &model, &sys_wav, language, "Собеседник")?;
-        all_segments.append(&mut sys_segs);
+        sys_segments = run_whisper_on_track(&cli, &model, &sys_wav, language, "Собеседник")?;
     }
+
+    // Filter out acoustic echo: if user plays audio through speakers without headphones,
+    // the microphone picks up the system audio slightly distorted/delayed.
+    let filtered_mic = filter_echo_segments(mic_segments, &sys_segments);
+
+    let mut all_segments = Vec::new();
+    all_segments.extend(filtered_mic);
+    all_segments.extend(sys_segments);
 
     let imported_wav = meeting_dir.join("imported.wav");
     if imported_wav.exists() {
@@ -464,4 +470,86 @@ pub fn transcribe_meeting_tracks(
     }
 
     Ok(merged)
+}
+
+fn normalize_for_echo(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn char_trigrams(s: &str) -> std::collections::HashSet<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut set = std::collections::HashSet::new();
+    if chars.len() < 3 {
+        if !chars.is_empty() {
+            set.insert(s.to_string());
+        }
+        return set;
+    }
+    for w in chars.windows(3) {
+        set.insert(w.iter().collect());
+    }
+    set
+}
+
+fn echo_overlap_ratio(mic_norm: &str, sys_norm: &str) -> f32 {
+    if mic_norm.is_empty() || sys_norm.is_empty() {
+        return 0.0;
+    }
+    let mic_tri = char_trigrams(mic_norm);
+    if mic_tri.is_empty() {
+        return 0.0;
+    }
+    let sys_tri = char_trigrams(sys_norm);
+    let hits = mic_tri.iter().filter(|t| sys_tri.contains(*t)).count();
+    (hits as f32) / (mic_tri.len() as f32)
+}
+
+fn filter_echo_segments(
+    mic_segments: Vec<TranscriptSegment>,
+    sys_segments: &[TranscriptSegment],
+) -> Vec<TranscriptSegment> {
+    if sys_segments.is_empty() {
+        return mic_segments;
+    }
+
+    const WINDOW_MS: u64 = 6_000;
+    let mut kept = Vec::with_capacity(mic_segments.len());
+
+    for mic in mic_segments {
+        let mic_norm = normalize_for_echo(&mic.text);
+        if mic_norm.is_empty() {
+            continue;
+        }
+
+        // Gather all system-track text within +/- 6 seconds of this mic segment
+        let mut nearby_sys = String::new();
+        for sys in sys_segments {
+            let overlaps = sys.end_ms + WINDOW_MS >= mic.start_ms
+                && mic.end_ms + WINDOW_MS >= sys.start_ms;
+            if overlaps {
+                if !nearby_sys.is_empty() {
+                    nearby_sys.push(' ');
+                }
+                nearby_sys.push_str(&sys.text);
+            }
+        }
+
+        let sys_norm = normalize_for_echo(&nearby_sys);
+        let ratio = echo_overlap_ratio(&mic_norm, &sys_norm);
+
+        // If >= 42% of character trigrams in the mic phrase appear in nearby system audio,
+        // it is acoustic bleed from speakers into the microphone.
+        if ratio >= 0.42 {
+            continue;
+        }
+        kept.push(mic);
+    }
+
+    kept
 }

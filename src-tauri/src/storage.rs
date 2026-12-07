@@ -242,12 +242,26 @@ pub fn create_new_meeting(id: String, has_mic: bool, has_sys: bool) -> Meeting {
 }
 
 pub fn format_transcript_text(meeting: &Meeting) -> String {
+    format_transcript_with_options(meeting, true)
+}
+
+pub fn format_transcript_with_options(meeting: &Meeting, include_timestamps: bool) -> String {
     let mut out = String::new();
     for seg in &meeting.segments {
-        let total_sec = seg.start_ms / 1000;
-        let mins = total_sec / 60;
-        let secs = total_sec % 60;
-        out.push_str(&format!("[{:02}:{:02}] {}: {}\n", mins, secs, seg.speaker, seg.text.trim()));
+        if include_timestamps {
+            let total_sec = seg.start_ms / 1000;
+            let mins = total_sec / 60;
+            let secs = total_sec % 60;
+            out.push_str(&format!(
+                "[{:02}:{:02}] {}: {}\n",
+                mins,
+                secs,
+                seg.speaker,
+                seg.text.trim()
+            ));
+        } else {
+            out.push_str(&format!("{}: {}\n", seg.speaker, seg.text.trim()));
+        }
     }
     out
 }

@@ -101,7 +101,8 @@ const state = {
     sys_active: false,
   } as RecordingStatus,
   download: null as DownloadProgress | null,
-  modal: null as null | "models" | "settings" | "prompts",
+  modal: null as null | "models" | "settings" | "prompts" | "feedback",
+  includeTimestamps: true,
   busyAction: null as string | null,
   chatScope: "current" as "current" | "all",
   chatQuestion: "",
@@ -384,13 +385,28 @@ async function handleCopyWithPrompt(id: string) {
   }
 }
 
-async function handleCopyMarkdown(id: string) {
+async function handleCopyMeeting(id: string) {
   try {
-    const md = await invoke<string>("export_meeting_markdown", { id });
-    await navigator.clipboard.writeText(md);
-    showToast("Markdown-протокол скопирован в буфер обмена");
+    const text = await invoke<string>("copy_meeting_text", {
+      id,
+      includeTimestamps: state.includeTimestamps,
+    });
+    await navigator.clipboard.writeText(text);
+    showToast(
+      state.includeTimestamps
+        ? "Скопировано с таймкодами"
+        : "Скопировано без таймкодов"
+    );
   } catch (err) {
     showToast(String(err));
+  }
+}
+
+async function openExternal(url: string) {
+  try {
+    await invoke("open_external_url", { url });
+  } catch (err) {
+    showToast(`Не удалось открыть ссылку: ${String(err)}`);
   }
 }
 
@@ -659,6 +675,51 @@ function renderModal(): string {
     `;
   }
 
+  if (state.modal === "feedback") {
+    return `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal">
+          <div class="modal-head">
+            <h2>Обратная связь и идеи</h2>
+            <button class="btn" id="close-modal">Закрыть</button>
+          </div>
+          <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">
+            «Созвон» развивается по реальным запросам пользователей. Напишите, чего не хватает или что работает неудобно — всё читаю лично.
+          </p>
+
+          <div class="feedback-card">
+            <div>
+              <strong>Написать в Telegram</strong>
+              <p>Быстрый способ предложить идею или рассказать о проблеме (@svmalinkin).</p>
+            </div>
+            <button class="btn btn-primary" id="btn-fb-tg">Открыть Telegram</button>
+          </div>
+
+          <div class="feedback-card">
+            <div>
+              <strong>Идея или баг на GitHub</strong>
+              <p>Публичный список задач и улучшений проекта sergeymalinkin/sozvon.</p>
+            </div>
+            <button class="btn" id="btn-fb-gh">Открыть GitHub</button>
+          </div>
+
+          <div class="feedback-card">
+            <div>
+              <strong>Страница проекта на malinkin.pro</strong>
+              <p>Обновления, инструкция и другие бесплатные инструменты.</p>
+            </div>
+            <button class="btn" id="btn-fb-site">Открыть сайт</button>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; font-size:12px; color:var(--muted);">
+            <span>Версия: Созвон v0.2.1 · Модель: ${esc(state.settings?.model_id ?? "—")}</span>
+            <button class="btn" id="btn-fb-copy-diag">Скопировать инфо о версии</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return "";
 }
 
@@ -766,10 +827,16 @@ function renderMainContent(): string {
         </div>
       </div>
       <div class="header-actions">
+        <button class="btn btn-copy-red" id="btn-copy-meeting" ${
+          m.segments.length === 0 ? "disabled" : ""
+        }>Копировать</button>
+        <label class="ts-toggle" title="Включать или убирать [00:00] при копировании">
+          <input type="checkbox" id="chk-timestamps" ${state.includeTimestamps ? "checked" : ""} />
+          <span>Таймкоды</span>
+        </label>
         <button class="btn" id="btn-retranscribe" ${
           m.status === "recording" || m.status === "transcribing" ? "disabled" : ""
         }>Перерасшифровать</button>
-        <button class="btn" id="btn-export-md">Копировать .md</button>
         <button class="btn btn-danger" id="btn-delete-meeting">Удалить</button>
       </div>
     </div>
@@ -897,6 +964,7 @@ function render() {
             <button class="btn-side" id="btn-open-models">Движок и модели</button>
             <button class="btn-side" id="btn-open-settings">Настройки</button>
           </div>
+          <button class="btn-side-feedback" id="btn-open-feedback">Обратная связь / Идеи</button>
           <div class="footer-credit">Сделано для malinkin.pro · без облака</div>
         </div>
       </aside>
@@ -933,6 +1001,10 @@ function bindEvents() {
 
   document.getElementById("btn-open-models")?.addEventListener("click", () => {
     state.modal = "models";
+    render();
+  });
+  document.getElementById("btn-open-feedback")?.addEventListener("click", () => {
+    state.modal = "feedback";
     render();
   });
   document.getElementById("btn-open-settings")?.addEventListener("click", async () => {
@@ -985,7 +1057,11 @@ function bindEvents() {
       }
     });
 
-    document.getElementById("btn-export-md")?.addEventListener("click", () => handleCopyMarkdown(m.id));
+    document.getElementById("btn-copy-meeting")?.addEventListener("click", () => handleCopyMeeting(m.id));
+    const chkTs = document.getElementById("chk-timestamps") as HTMLInputElement | null;
+    chkTs?.addEventListener("change", () => {
+      state.includeTimestamps = chkTs.checked;
+    });
     document.getElementById("btn-delete-meeting")?.addEventListener("click", async () => {
       if (!confirm(`Удалить созвон «${m.title}» и его аудиозаписи?`)) return;
       await invoke("remove_meeting", { id: m.id });
@@ -1109,6 +1185,25 @@ function bindEvents() {
   });
 
   document.getElementById("btn-install-bin")?.addEventListener("click", handleInstallBinary);
+
+  document.getElementById("btn-fb-tg")?.addEventListener("click", () =>
+    openExternal("https://t.me/svmalinkin")
+  );
+  document.getElementById("btn-fb-gh")?.addEventListener("click", () =>
+    openExternal("https://github.com/sergeymalinkin/sozvon/issues/new")
+  );
+  document.getElementById("btn-fb-site")?.addEventListener("click", () =>
+    openExternal("https://malinkin.pro/projects/#sozvon")
+  );
+  document.getElementById("btn-fb-copy-diag")?.addEventListener("click", async () => {
+    const info = `Созвон v0.2.1 | Модель: ${state.settings?.model_id ?? "—"} | Язык: ${
+      state.settings?.language ?? "—"
+    } | Микр: ${state.settings?.record_mic ? "да" : "нет"} | Сист: ${
+      state.settings?.record_sys ? "да" : "нет"
+    }`;
+    await navigator.clipboard.writeText(info);
+    showToast("Информация о версии скопирована");
+  });
 
   document.querySelectorAll<HTMLElement>("[data-install-model]").forEach((btn) => {
     btn.addEventListener("click", () => {

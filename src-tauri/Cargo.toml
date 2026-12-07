@@ -1,6 +1,6 @@
 [package]
 name = "sozvon"
-version = "0.2.0"
+version = "0.2.1"
 description = "Созвон — локальная запись и расшифровка встреч без бота и облака (malinkin.pro)"
 authors = ["Sergey Malinkin <https://malinkin.pro>"]
 edition = "2021"

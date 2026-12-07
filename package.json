@@ -1,7 +1,7 @@
 {
   "name": "sozvon",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Созвон — локальная запись и расшифровка встреч без бота и облака (malinkin.pro)",
   "type": "module",
   "scripts": {
