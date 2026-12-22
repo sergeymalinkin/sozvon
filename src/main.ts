@@ -33,6 +33,27 @@ interface AppSettings {
   llm_base_url: string;
   llm_api_key: string;
   llm_model: string;
+  export_folder: string;
+  auto_export_md: boolean;
+  webhook_url: string;
+  webhook_secret: string;
+  auto_send_webhook: boolean;
+  telegram_bot_token: string;
+  telegram_chat_id: string;
+  auto_send_telegram: boolean;
+  notion_token: string;
+  notion_database_id: string;
+  auto_send_notion: boolean;
+}
+
+interface McpConfigInfo {
+  executable_path: string;
+  config_json: string;
+}
+
+interface ConnectorNotice {
+  message: string;
+  is_error: boolean;
 }
 
 interface ModelInfo {
@@ -91,6 +112,7 @@ const state = {
   whisper: null as WhisperRuntimeStatus | null,
   devices: null as AudioDevicesList | null,
   dataDir: "",
+  mcpConfig: null as McpConfigInfo | null,
   recording: {
     is_recording: false,
     meeting_id: null,
@@ -232,6 +254,10 @@ async function bootstrap() {
 
   await listen("shortcut-toggle-recording", () => {
     void handleToggleRecording();
+  });
+
+  await listen<ConnectorNotice>("connector-notice", (event) => {
+    showToast(event.payload.message);
   });
 }
 
@@ -407,6 +433,24 @@ async function openExternal(url: string) {
     await invoke("open_external_url", { url });
   } catch (err) {
     showToast(`Не удалось открыть ссылку: ${String(err)}`);
+  }
+}
+
+type ConnectorKind = "export_meeting_md" | "send_meeting_telegram" | "send_meeting_webhook" | "send_meeting_notion";
+
+async function handleSendConnector(command: ConnectorKind, id: string, busyKey: string) {
+  try {
+    state.busyAction = busyKey;
+    render();
+    const res = await invoke<string>(command, { id });
+    showToast(
+      command === "export_meeting_md" ? `Сохранено: ${res}` : res
+    );
+  } catch (err) {
+    showToast(String(err));
+  } finally {
+    state.busyAction = null;
+    render();
   }
 }
 
@@ -620,6 +664,80 @@ function renderModal(): string {
             <input type="password" id="set-llm-key" value="${esc(s.llm_api_key)}" placeholder="sk-..." />
           </div>
 
+          <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;" />
+
+          <div class="section-heading">Интеграции и коннекторы</div>
+
+          <div class="connector-box">
+            <div class="connector-head">
+              <div>
+                <strong>Локальный MCP-сервер (Claude, Cursor, Antigravity)</strong>
+                <div class="field-hint">Читает ваши встречи локально через stdio без открытия портов.</div>
+              </div>
+              <button class="btn" type="button" id="btn-copy-mcp">Скопировать конфиг MCP</button>
+            </div>
+            ${
+              state.mcpConfig
+                ? `<pre class="mcp-code">${esc(state.mcpConfig.config_json)}</pre>`
+                : ""
+            }
+          </div>
+
+          <div class="connector-box">
+            <div class="field" style="margin-bottom:8px;">
+              <label>Obsidian / папка Markdown-заметок</label>
+              <div style="display:flex; gap:6px;">
+                <input type="text" id="set-export-folder" value="${esc(s.export_folder)}" placeholder="C:\\Users\\...\\Obsidian\\Meetings" style="flex:1;" />
+                <button class="btn" type="button" id="btn-pick-folder">Выбрать…</button>
+              </div>
+            </div>
+            <div class="checkbox-row">
+              <label><input type="checkbox" id="set-auto-md" ${s.auto_export_md ? "checked" : ""}/> Автоэкспорт .md после расшифровки и протокола</label>
+            </div>
+          </div>
+
+          <div class="connector-box">
+            <div class="field" style="margin-bottom:8px;">
+              <label>Webhook (POST JSON в n8n, Make, CRM)</label>
+              <input type="text" id="set-webhook-url" value="${esc(s.webhook_url)}" placeholder="https://example.com/webhook/sozvon" />
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label>Секрет заголовка X-Sozvon-Secret (опционально)</label>
+              <input type="password" id="set-webhook-secret" value="${esc(s.webhook_secret)}" placeholder="secret-token" />
+            </div>
+            <div class="checkbox-row">
+              <label><input type="checkbox" id="set-auto-webhook" ${s.auto_send_webhook ? "checked" : ""}/> Автоотправка на Webhook</label>
+            </div>
+          </div>
+
+          <div class="connector-box">
+            <div class="field" style="margin-bottom:8px;">
+              <label>Telegram Bot Token</label>
+              <input type="password" id="set-tg-token" value="${esc(s.telegram_bot_token)}" placeholder="123456:ABC-..." />
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label>Telegram Chat ID</label>
+              <input type="text" id="set-tg-chat" value="${esc(s.telegram_chat_id)}" placeholder="-1001234567890 или ваш ID" />
+            </div>
+            <div class="checkbox-row">
+              <label><input type="checkbox" id="set-auto-tg" ${s.auto_send_telegram ? "checked" : ""}/> Автоотправка итогов в Telegram</label>
+            </div>
+          </div>
+
+          <div class="connector-box">
+            <div class="field" style="margin-bottom:8px;">
+              <label>Notion Integration Token</label>
+              <input type="password" id="set-notion-token" value="${esc(s.notion_token)}" placeholder="ntn_..." />
+            </div>
+            <div class="field" style="margin-bottom:8px;">
+              <label>Notion Database ID или ссылка на базу</label>
+              <input type="text" id="set-notion-db" value="${esc(s.notion_database_id)}" placeholder="https://www.notion.so/... или 32-символьный ID" />
+            </div>
+            <div class="checkbox-row">
+              <label><input type="checkbox" id="set-auto-notion" ${s.auto_send_notion ? "checked" : ""}/> Автоотправка в базу Notion</label>
+            </div>
+          </div>
+
           <div class="field-hint" style="margin-bottom:14px;">
             Папка данных: <code>${esc(state.dataDir)}</code>
           </div>
@@ -712,7 +830,7 @@ function renderModal(): string {
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; font-size:12px; color:var(--muted);">
-            <span>Версия: Созвон v0.2.1 · Модель: ${esc(state.settings?.model_id ?? "—")}</span>
+            <span>Версия: Созвон v0.3.0 · Модель: ${esc(state.settings?.model_id ?? "—")}</span>
             <button class="btn" id="btn-fb-copy-diag">Скопировать инфо о версии</button>
           </div>
         </div>
@@ -868,6 +986,21 @@ function renderMainContent(): string {
           ? `<div class="summary-body">${esc(m.summary_md)}</div>`
           : `<div style="font-size:12.5px; color:var(--muted);">Нажмите «Скопировать с промптом», чтобы бесплатно вставить расшифровку в свой ChatGPT/DeepSeek/Claude, или добавьте API-ключ в Настройках для генерации в 1 клик.</div>`
       }
+      <div class="connector-actions">
+        <span class="connector-actions-label">Отправить:</span>
+        <button class="btn" id="btn-send-md" ${m.segments.length === 0 || state.busyAction ? "disabled" : ""}>
+          ${state.busyAction === "conn:md" ? "Сохраняю…" : "В папку .md"}
+        </button>
+        <button class="btn" id="btn-send-tg" ${m.segments.length === 0 || state.busyAction ? "disabled" : ""}>
+          ${state.busyAction === "conn:tg" ? "Шлю в TG…" : "Telegram"}
+        </button>
+        <button class="btn" id="btn-send-webhook" ${m.segments.length === 0 || state.busyAction ? "disabled" : ""}>
+          ${state.busyAction === "conn:wh" ? "Отправляю…" : "Webhook"}
+        </button>
+        <button class="btn" id="btn-send-notion" ${m.segments.length === 0 || state.busyAction ? "disabled" : ""}>
+          ${state.busyAction === "conn:notion" ? "Шлю в Notion…" : "Notion"}
+        </button>
+      </div>
     </div>
 
     <div class="tabs">
@@ -1008,10 +1141,15 @@ function bindEvents() {
     render();
   });
   document.getElementById("btn-open-settings")?.addEventListener("click", async () => {
-    state.devices = await invoke<AudioDevicesList>("get_audio_devices").catch(() => ({
-      inputs: [],
-      outputs: [],
-    }));
+    const [devices, mcpConfig] = await Promise.all([
+      invoke<AudioDevicesList>("get_audio_devices").catch(() => ({
+        inputs: [],
+        outputs: [],
+      })),
+      invoke<McpConfigInfo>("get_mcp_config").catch(() => null),
+    ]);
+    state.devices = devices;
+    state.mcpConfig = mcpConfig;
     state.modal = "settings";
     render();
   });
@@ -1082,6 +1220,10 @@ function bindEvents() {
 
     document.getElementById("btn-copy-prompt")?.addEventListener("click", () => handleCopyWithPrompt(m.id));
     document.getElementById("btn-gen-summary")?.addEventListener("click", () => handleGenerateSummary(m.id));
+    document.getElementById("btn-send-md")?.addEventListener("click", () => handleSendConnector("export_meeting_md", m.id, "conn:md"));
+    document.getElementById("btn-send-tg")?.addEventListener("click", () => handleSendConnector("send_meeting_telegram", m.id, "conn:tg"));
+    document.getElementById("btn-send-webhook")?.addEventListener("click", () => handleSendConnector("send_meeting_webhook", m.id, "conn:wh"));
+    document.getElementById("btn-send-notion")?.addEventListener("click", () => handleSendConnector("send_meeting_notion", m.id, "conn:notion"));
 
     document.querySelectorAll<HTMLElement>("[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1196,13 +1338,36 @@ function bindEvents() {
     openExternal("https://malinkin.pro/projects/#sozvon")
   );
   document.getElementById("btn-fb-copy-diag")?.addEventListener("click", async () => {
-    const info = `Созвон v0.2.1 | Модель: ${state.settings?.model_id ?? "—"} | Язык: ${
+    const info = `Созвон v0.3.0 | Модель: ${state.settings?.model_id ?? "—"} | Язык: ${
       state.settings?.language ?? "—"
     } | Микр: ${state.settings?.record_mic ? "да" : "нет"} | Сист: ${
       state.settings?.record_sys ? "да" : "нет"
     }`;
     await navigator.clipboard.writeText(info);
     showToast("Информация о версии скопирована");
+  });
+
+  document.getElementById("btn-copy-mcp")?.addEventListener("click", async () => {
+    const cfg = state.mcpConfig ?? (await invoke<McpConfigInfo>("get_mcp_config").catch(() => null));
+    if (!cfg) {
+      showToast("Не удалось сформировать конфиг MCP");
+      return;
+    }
+    state.mcpConfig = cfg;
+    await navigator.clipboard.writeText(cfg.config_json);
+    showToast("JSON-конфиг MCP скопирован в буфер");
+  });
+
+  document.getElementById("btn-pick-folder")?.addEventListener("click", async () => {
+    try {
+      const picked = await invoke<string | null>("pick_export_folder");
+      if (picked) {
+        const input = document.getElementById("set-export-folder") as HTMLInputElement | null;
+        if (input) input.value = picked;
+      }
+    } catch (err) {
+      showToast(String(err));
+    }
   });
 
   document.querySelectorAll<HTMLElement>("[data-install-model]").forEach((btn) => {
@@ -1256,6 +1421,17 @@ function bindEvents() {
       llm_base_url: (document.getElementById("set-llm-url") as HTMLInputElement).value.trim(),
       llm_model: (document.getElementById("set-llm-model") as HTMLInputElement).value.trim(),
       llm_api_key: (document.getElementById("set-llm-key") as HTMLInputElement).value.trim(),
+      export_folder: (document.getElementById("set-export-folder") as HTMLInputElement).value.trim(),
+      auto_export_md: (document.getElementById("set-auto-md") as HTMLInputElement).checked,
+      webhook_url: (document.getElementById("set-webhook-url") as HTMLInputElement).value.trim(),
+      webhook_secret: (document.getElementById("set-webhook-secret") as HTMLInputElement).value.trim(),
+      auto_send_webhook: (document.getElementById("set-auto-webhook") as HTMLInputElement).checked,
+      telegram_bot_token: (document.getElementById("set-tg-token") as HTMLInputElement).value.trim(),
+      telegram_chat_id: (document.getElementById("set-tg-chat") as HTMLInputElement).value.trim(),
+      auto_send_telegram: (document.getElementById("set-auto-tg") as HTMLInputElement).checked,
+      notion_token: (document.getElementById("set-notion-token") as HTMLInputElement).value.trim(),
+      notion_database_id: (document.getElementById("set-notion-db") as HTMLInputElement).value.trim(),
+      auto_send_notion: (document.getElementById("set-auto-notion") as HTMLInputElement).checked,
     };
     state.settings = await invoke<AppSettings>("update_settings", { settings: updated });
     state.modal = null;

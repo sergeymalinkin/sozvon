@@ -85,6 +85,7 @@ pub fn default_prompts() -> Vec<PromptTemplate> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppSettings {
     pub model_id: String, // "small" | "large-v3-turbo-q5_0"
     pub language: String, // "ru" | "auto" | "en"
@@ -97,6 +98,18 @@ pub struct AppSettings {
     pub llm_model: String,
     #[serde(default = "default_prompts")]
     pub prompts: Vec<PromptTemplate>,
+    // Connectors & integrations (v0.3.0)
+    pub export_folder: String,
+    pub auto_export_md: bool,
+    pub webhook_url: String,
+    pub webhook_secret: String,
+    pub auto_send_webhook: bool,
+    pub telegram_bot_token: String,
+    pub telegram_chat_id: String,
+    pub auto_send_telegram: bool,
+    pub notion_token: String,
+    pub notion_database_id: String,
+    pub auto_send_notion: bool,
 }
 
 impl Default for AppSettings {
@@ -112,11 +125,30 @@ impl Default for AppSettings {
             llm_api_key: String::new(),
             llm_model: "deepseek-chat".to_string(),
             prompts: default_prompts(),
+            export_folder: String::new(),
+            auto_export_md: false,
+            webhook_url: String::new(),
+            webhook_secret: String::new(),
+            auto_send_webhook: false,
+            telegram_bot_token: String::new(),
+            telegram_chat_id: String::new(),
+            auto_send_telegram: false,
+            notion_token: String::new(),
+            notion_database_id: String::new(),
+            auto_send_notion: false,
         }
     }
 }
 
 pub fn app_data_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("SOZVON_DATA_DIR") {
+        let trimmed = override_dir.trim();
+        if !trimmed.is_empty() {
+            let dir = PathBuf::from(trimmed);
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
+    }
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     let dir = base.join("Sozvon");
     let _ = fs::create_dir_all(&dir);
@@ -264,4 +296,63 @@ pub fn format_transcript_with_options(meeting: &Meeting, include_timestamps: boo
         }
     }
     out
+}
+
+pub fn format_meeting_markdown(meeting: &Meeting, include_timestamps: bool) -> String {
+    let escaped_title = meeting.title.replace('"', "\\\"");
+    let model = meeting.model_used.as_deref().unwrap_or("none");
+    let mut out = String::new();
+    out.push_str("---\n");
+    out.push_str(&format!("id: \"{}\"\n", meeting.id));
+    out.push_str(&format!("title: \"{escaped_title}\"\n"));
+    out.push_str(&format!("created_at: \"{}\"\n", meeting.created_at));
+    out.push_str(&format!("duration_sec: {}\n", meeting.duration_sec));
+    out.push_str(&format!("status: \"{}\"\n", meeting.status));
+    out.push_str(&format!("model: \"{model}\"\n"));
+    out.push_str("tags:\n  - sozvon\n  - meeting\n");
+    out.push_str("---\n\n");
+    out.push_str(&format!("# {}\n\n", meeting.title));
+
+    if let Some(ref sum) = meeting.summary_md {
+        if !sum.trim().is_empty() {
+            out.push_str("## Итоги и протокол\n\n");
+            out.push_str(sum.trim());
+            out.push_str("\n\n");
+        }
+    }
+
+    let tr = format_transcript_with_options(meeting, include_timestamps);
+    out.push_str("## Расшифровка\n\n");
+    if tr.trim().is_empty() {
+        out.push_str("*(Расшифровка отсутствует)*\n");
+    } else {
+        out.push_str(&tr);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_json_deserializes_with_defaults() {
+        let legacy = r#"{
+            "model_id": "large-v3-turbo-q5_0",
+            "language": "ru",
+            "record_mic": true,
+            "record_sys": true,
+            "preferred_mic": "",
+            "preferred_out": "",
+            "llm_base_url": "https://api.deepseek.com/v1",
+            "llm_api_key": "sk-test",
+            "llm_model": "deepseek-chat"
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).expect("legacy settings should parse");
+        assert_eq!(parsed.model_id, "large-v3-turbo-q5_0");
+        assert_eq!(parsed.llm_api_key, "sk-test");
+        assert!(!parsed.auto_export_md);
+        assert_eq!(parsed.export_folder, "");
+        assert_eq!(parsed.notion_database_id, "");
+    }
 }

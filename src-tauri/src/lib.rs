@@ -1,8 +1,12 @@
 mod audio;
+mod connectors;
 mod importer;
 mod llm;
+mod mcp;
 mod storage;
 mod whisper;
+
+pub use mcp::run_mcp_stdio;
 
 use audio::{AudioDevicesList, AudioRecorder, RecordingStatus};
 use storage::{
@@ -94,13 +98,17 @@ fn spawn_transcription(app: AppHandle, id: String, settings: AppSettings) {
         })
         .await;
 
+        let mut should_auto_dispatch = false;
+        let mut updated_meeting: Option<Meeting> = None;
+
         if let Ok(mut m) = load_meeting(&id) {
             match res {
                 Ok(Ok(segments)) => {
                     m.segments = segments;
                     m.status = "ready".to_string();
-                    m.model_used = Some(settings.model_id);
+                    m.model_used = Some(settings.model_id.clone());
                     m.error_message = None;
+                    should_auto_dispatch = !m.segments.is_empty();
                 }
                 Ok(Err(err)) => {
                     m.status = "error".to_string();
@@ -113,6 +121,13 @@ fn spawn_transcription(app: AppHandle, id: String, settings: AppSettings) {
             }
             let _ = save_meeting(&m);
             let _ = app.emit("meeting-updated", &m);
+            updated_meeting = Some(m);
+        }
+
+        if should_auto_dispatch {
+            if let Some(m) = updated_meeting {
+                connectors::dispatch_auto_connectors(app, settings, m).await;
+            }
         }
     });
 }
@@ -319,7 +334,11 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn summarize_meeting(id: String, template_id: String) -> Result<Meeting, String> {
+async fn summarize_meeting(
+    app: AppHandle,
+    id: String,
+    template_id: String,
+) -> Result<Meeting, String> {
     let settings = load_settings();
     let mut m = load_meeting(&id).map_err(|e| e.to_string())?;
     let summary = llm::generate_summary(&settings, &m, &template_id)
@@ -327,7 +346,92 @@ async fn summarize_meeting(id: String, template_id: String) -> Result<Meeting, S
         .map_err(|e| e.to_string())?;
     m.summary_md = Some(summary);
     save_meeting(&m).map_err(|e| e.to_string())?;
+    let m_clone = m.clone();
+    tauri::async_runtime::spawn(async move {
+        connectors::dispatch_auto_connectors(app, settings, m_clone).await;
+    });
     Ok(m)
+}
+
+#[derive(serde::Serialize)]
+struct McpConfigInfo {
+    executable_path: String,
+    config_json: String,
+}
+
+#[tauri::command]
+fn get_mcp_config() -> McpConfigInfo {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "sozvon.exe".to_string());
+    let cfg = serde_json::json!({
+        "mcpServers": {
+            "sozvon": {
+                "command": exe,
+                "args": ["--mcp"]
+            }
+        }
+    });
+    let config_json = serde_json::to_string_pretty(&cfg).unwrap_or_default();
+    McpConfigInfo {
+        executable_path: exe,
+        config_json,
+    }
+}
+
+#[tauri::command]
+async fn pick_export_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Выберите папку для Markdown / Obsidian заметок")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(folder) = picked else {
+        return Ok(None);
+    };
+    let path_buf = folder
+        .into_path()
+        .map_err(|e| format!("Не удалось получить путь к папке: {e}"))?;
+    Ok(Some(path_buf.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn export_meeting_md(id: String) -> Result<String, String> {
+    let settings = load_settings();
+    let m = load_meeting(&id).map_err(|e| e.to_string())?;
+    let path = connectors::export_meeting_to_folder(&settings, &m).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn send_meeting_webhook(id: String) -> Result<String, String> {
+    let settings = load_settings();
+    let m = load_meeting(&id).map_err(|e| e.to_string())?;
+    connectors::send_meeting_to_webhook(&settings, &m)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn send_meeting_telegram(id: String) -> Result<String, String> {
+    let settings = load_settings();
+    let m = load_meeting(&id).map_err(|e| e.to_string())?;
+    connectors::send_meeting_to_telegram(&settings, &m)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn send_meeting_notion(id: String) -> Result<String, String> {
+    let settings = load_settings();
+    let m = load_meeting(&id).map_err(|e| e.to_string())?;
+    connectors::send_meeting_to_notion(&settings, &m)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -454,6 +558,12 @@ pub fn run() {
             summarize_meeting,
             ask_meetings,
             get_data_dir,
+            get_mcp_config,
+            pick_export_folder,
+            export_meeting_md,
+            send_meeting_webhook,
+            send_meeting_telegram,
+            send_meeting_notion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sozvon");
